@@ -113,5 +113,41 @@ class TimeWeightedReturnTest(unittest.TestCase):
         self.assertIsNone(analytics.twr(conn, "2024-01-15", "2024-02-29"))
 
 
+class AllocationTest(unittest.TestCase):
+    def test_allocation_does_not_net_liabilities_against_asset_buckets(self):
+        conn = _conn()
+        conn.executemany(
+            """
+            INSERT INTO instruments (id, symbol, asset_class, horizon)
+            VALUES (?, ?, ?, 'long')
+            """,
+            [
+                (2, "SPAXX", "cash"),
+                (3, "BROKER-CASH", "cash"),
+            ],
+        )
+        conn.executemany(
+            """
+            INSERT INTO snapshots
+              (date, account_id, instrument_id, quantity, market_value)
+            VALUES ('2024-01-31', 1, ?, 1, ?)
+            """,
+            [
+                (1, 60.0),
+                (2, 100.0),
+                (3, -40.0),
+            ],
+        )
+
+        allocation = {
+            item["label"]: item
+            for item in analytics.allocation(conn, "2024-01-31", "asset_class")
+        }
+
+        self.assertEqual(allocation["cash"]["value"], 100.0)
+        self.assertEqual(allocation["equity"]["value"], 60.0)
+        self.assertAlmostEqual(allocation["cash"]["pct"], 62.5)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -174,6 +174,10 @@ def money_weighted_return(conn, start_date, end_date):
 def allocation(conn, on_date, group_by):
     """group_by: one of 'asset_class','horizon','account','tax_treatment'.
 
+    Allocation charts use positive asset holdings only. Negative cash or margin
+    balances are liabilities, not assets, and would otherwise understate the
+    corresponding asset bucket in a doughnut chart.
+
     For 'asset_class', if an instrument has rows in `instrument_composition`,
     its market_value is split across those weighted classes; otherwise the
     instrument's single `asset_class` field carries the full value.
@@ -199,6 +203,8 @@ def allocation(conn, on_date, group_by):
 
     totals = defaultdict(float)
     for h in holdings_at(conn, on_date):
+        if h["market_value"] <= 0:
+            continue
         if group_by == "asset_class" and h["instrument_id"] in composition:
             for cls, weight in composition[h["instrument_id"]]:
                 totals[cls] += h["market_value"] * weight / 100.0
