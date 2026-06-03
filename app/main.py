@@ -24,6 +24,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Portfolio Tracker", lifespan=lifespan)
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 _HORIZONS = ("short", "mid", "long")
+_DASHBOARD_WINDOWS = ("3M", "6M", "YTD", "1Y", "2Y", "3Y", "All")
 _ASSET_CLASS_OPTIONS = (
     ("equity", "Equity"),
     ("treasury", "Treasury"),
@@ -139,7 +140,7 @@ def _window_start(today: date, label: str, conn) -> str | None:
             """
         ).fetchone()
         return row["d"]
-    days = {"1M": 30, "3M": 90, "6M": 180, "1Y": 365}[label]
+    days = {"3M": 90, "6M": 180, "1Y": 365, "2Y": 365 * 2, "3Y": 365 * 3}[label]
     return (today - timedelta(days=days)).isoformat()
 
 
@@ -151,7 +152,7 @@ def dashboard(request: Request):
         holdings = analytics.holdings_at(conn, today_iso)
         total = sum(h["market_value"] for h in holdings)
         windows = {}
-        for label in ("1M", "3M", "6M", "YTD", "1Y", "All"):
+        for label in _DASHBOARD_WINDOWS:
             start = _window_start(today, label, conn)
             if not start or start >= today_iso:
                 continue
@@ -201,6 +202,7 @@ def dashboard(request: Request):
             "breakdowns": breakdowns,
             "value_history": value_history,
             "return_history": return_history,
+            "dashboard_windows": _DASHBOARD_WINDOWS,
         },
     )
 

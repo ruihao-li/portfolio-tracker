@@ -23,10 +23,15 @@
 </div>
 
 {% if value_history %}
-<div class="toolbar" style="margin:0.4rem 0 0.6rem; gap:0.3rem;" id="range-filter">
-  {% for r in ['1M','3M','6M','YTD','1Y','All'] %}
-  <button type="button" class="btn-sm range-btn{% if r == 'All' %} active{% endif %}" data-range="{{ r }}">{{ r }}</button>
-  {% endfor %}
+<div class="toolbar" style="margin:0.4rem 0 0.6rem; gap:0.4rem;">
+  <label style="display:flex; align-items:center; gap:0.4rem; margin:0;">
+    <span class="label" style="margin:0;">Chart range</span>
+    <select id="chart-range" style="width:auto;">
+      {% for r in dashboard_windows %}
+      <option value="{{ r }}"{% if r == 'All' %} selected{% endif %}>{{ r }}</option>
+      {% endfor %}
+    </select>
+  </label>
 </div>
 
 <h2>Value over time</h2>
@@ -109,7 +114,7 @@
     const d = new Date(today);
     if (range === 'YTD') { d.setMonth(0); d.setDate(1); }
     else {
-      const days = {'1M':30,'3M':90,'6M':180,'1Y':365}[range];
+      const days = {'3M':90,'6M':180,'1Y':365,'2Y':730,'3Y':1095}[range];
       d.setDate(d.getDate() - days);
     }
     return d.toISOString().slice(0,10);
@@ -135,6 +140,15 @@
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        interaction: {
+          mode: 'nearest',
+          intersect: false,
+          axis: 'x',
+        },
+        hover: {
+          mode: 'nearest',
+          intersect: false,
+        },
         plugins: {
           legend: { display: false },
           tooltip: { callbacks: { label: ctx => fmt(ctx.parsed.y) } },
@@ -177,13 +191,10 @@
     }
   }
 
-  document.querySelectorAll('#range-filter .range-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#range-filter .range-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      applyRange(btn.dataset.range);
-    });
-  });
+  const chartRange = document.getElementById('chart-range');
+  if (chartRange) {
+    chartRange.addEventListener('change', () => applyRange(chartRange.value));
+  }
 
   const breakdowns = {{ breakdowns | tojson }};
   for (const [dim, items] of Object.entries(breakdowns)) {

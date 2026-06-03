@@ -31,11 +31,11 @@ allocation breakdowns, and a value-over-time chart from the transaction history.
 - Per-account horizon override (short/mid/long) per instrument
 
 **Analytics**
-- **Time-weighted return** for 1M / 3M / 6M / YTD / 1Y / All windows
+- **Time-weighted return** for 3M / 6M / YTD / 1Y / 2Y / 3Y / All windows
   (annualized return shown for the All window)
 - **Value over time** line chart
 - **Net return rate** chart: `(value − cumulative principal) / principal`
-- Time-range filter (1M, 3M, 6M, YTD, 1Y, All) re-zooms both charts
+- Time-range dropdown (3M, 6M, YTD, 1Y, 2Y, 3Y, All) re-zooms both charts
 - Allocation pies by asset class, account, horizon sleeve, tax treatment
 
 **Snapshot management**
