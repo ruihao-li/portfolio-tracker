@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Instruments</h1>
+
+{% if request.query_params.get('error') %}
+<div class="banner-error">{{ request.query_params.get('error') }}</div>
+{% endif %}
+
+<div class="card">
+  <h3>Add instrument</h3>
+  <p style="color:var(--muted); font-size:0.85rem; margin:-0.3rem 0 0.6rem;">
+    Leave <em>Name</em> blank and we'll look it up from yfinance when <em>Auto-fetch price</em> is on.
+  </p>
+  <form method="post" action="/instruments">
+    <label>Symbol<input name="symbol" required placeholder="VTI"></label>
+    <label>Name <span style="color:var(--muted);">(optional)</span>
+      <input name="name" placeholder="auto-filled from yfinance if blank">
+    </label>
+    <label>Asset class
+      <select name="asset_class" required>
+        {% for v, label in asset_class_options %}
+        <option value="{{ v }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label style="flex-direction:row; align-items:center; gap:0.4rem; color: var(--fg);">
+      <input type="checkbox" name="auto_price" value="on" checked>
+      Auto-fetch price (yfinance)
+    </label>
+    <button type="submit">Add</button>
+  </form>
+</div>
+
+<div class="card">
+  <div class="toolbar">
+    <span style="color:var(--muted); font-size:0.85rem;">
+      {% if show_all %}
+        Showing all {{ total_count }} instrument(s).
+        <a href="/instruments" class="btn btn-sm btn-link" style="margin-left:0.5rem;">Show held only</a>
+      {% else %}
+        Showing {{ shown_count }} currently-held of {{ total_count }}.
+        <a href="/instruments?show_all=true" class="btn btn-sm btn-link" style="margin-left:0.5rem;">Show all</a>
+      {% endif %}
+    </span>
+    <form method="post" action="/instruments/sort" style="margin-left:auto;">
+      <label>Sort by:
+        <select name="by" onchange="this.form.submit()">
+          <option value="">(custom order)</option>
+          <option value="symbol">Symbol (A→Z)</option>
+          <option value="name">Name (A→Z)</option>
+          <option value="asset_class">Asset class</option>
+          <option value="auto_price">Auto-price (on first)</option>
+        </select>
+      </label>
+    </form>
+  </div>
+  {% if not show_all and shown_count == 0 %}
+  <p style="color:var(--muted); font-size:0.9rem;">
+    No held instruments yet. If you've imported transactions, click
+    <strong>⚒ Rebuild from transactions</strong> on <a href="/snapshots">Snapshots</a>
+    to compute today's holdings, or use the toggle above to show all imported tickers.
+  </p>
+  {% endif %}
+  <table>
+    <thead>
+      <tr>
+        <th></th><th>Symbol</th><th>Name</th><th>Class</th><th>Composition</th>
+        <th>Auto-price</th><th></th>
+      </tr>
+    </thead>
+    <tbody id="instruments-tbody" class="sortable">
+    {% for i in instruments %}
+      <tr data-id="{{ i.id }}">
+        <td class="drag-handle" title="Drag to reorder">⋮⋮</td>
+        <td>{{ i.symbol }}</td>
+        <td>{{ i.name or "—" }}</td>
+        <td>
+          <form method="post" action="/instruments/{{ i.id }}/asset-class" style="display:inline; margin:0;">
+            <select name="asset_class" onchange="this.form.submit()"
+                    style="padding:0.2rem 0.35rem; font-size:0.85rem; border-radius:5px;">
+              {% for v, label in asset_class_options %}
+              <option value="{{ v }}"{% if i.asset_class == v %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </form>
+        </td>
+        <td>
+          {% set comp = compositions.get(i.id) %}
+          {% if comp %}
+            <a href="/instruments/{{ i.id }}/composition" class="btn-sm btn-link"
+               style="text-decoration:none; padding:0.2rem 0.4rem; font-size:0.78rem;"
+               title="Edit composition">
+              {% for c in comp %}{{ c.asset_class }} {{ "%g"|format(c.weight_pct) }}%{% if not loop.last %} / {% endif %}{% endfor %}
+            </a>
+          {% else %}
+            <a href="/instruments/{{ i.id }}/composition" class="btn-sm btn-link"
+               style="text-decoration:none; padding:0.2rem 0.4rem; font-size:0.78rem; color:var(--muted);"
+               title="Add multi-asset composition">+ split</a>
+          {% endif %}
+        </td>
+        <td>
+          <form method="post" action="/instruments/{{ i.id }}/auto-price/toggle" style="display:inline;">
+            <button type="submit" class="btn-sm btn-link"
+                    title="Click to toggle. When on, the Refresh Prices button fetches close prices from yfinance.">
+              {% if i.auto_price %}<span class="pos">●</span> On{% else %}<span style="color:var(--muted);">○</span> Off{% endif %}
+            </button>
+          </form>
+        </td>
+        <td class="actions">
+          <a href="/instruments/{{ i.id }}/edit" class="btn btn-sm btn-link">Edit</a>
+          <form method="post" action="/instruments/{{ i.id }}/delete"
+                onsubmit="return confirm('Delete instrument &quot;{{ i.symbol }}&quot;? Blocked if any transactions or snapshots reference it.');">
+            <button type="submit" class="btn-sm btn-danger">Delete</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" style="color:var(--muted);">No instruments yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+<script>
+  (function () {
+    const tbody = document.getElementById('instruments-tbody');
+    if (!tbody || !window.Sortable) return;
+    new Sortable(tbody, {
+      handle: '.drag-handle',
+      animation: 150,
+      onEnd: function () {
+        const ids = Array.from(tbody.querySelectorAll('tr[data-id]')).map(tr => tr.dataset.id);
+        const body = ids.map(id => 'ids=' + encodeURIComponent(id)).join('&');
+        fetch('/instruments/reorder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body,
+        });
+      }
+    });
+  })();
+</script>
+{% endblock %}

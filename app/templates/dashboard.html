@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Dashboard <small>as of {{ today }}</small></h1>
+
+<div class="grid">
+  <div class="card">
+    <div class="label">Total value</div>
+    <div class="metric">${{ "{:,.2f}".format(total) }}</div>
+  </div>
+  {% for label, w in windows.items() %}
+  <div class="card">
+    <div class="label">{{ label }} return &middot; since {{ w.start }}</div>
+    <div class="metric {% if w.twr and w.twr > 0 %}pos{% elif w.twr and w.twr < 0 %}neg{% endif %}">
+      {% if w.twr is not none %}{{ "%+.2f"|format(w.twr * 100) }}%{% else %}&mdash;{% endif %}
+    </div>
+    {% if w.twr_ann is defined and w.twr_ann is not none %}
+    <div class="label" style="margin-top:0.3rem;">
+      {{ "%+.2f"|format(w.twr_ann * 100) }}% / yr annualized
+    </div>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+
+{% if value_history %}
+<div class="toolbar" style="margin:0.4rem 0 0.6rem; gap:0.3rem;" id="range-filter">
+  {% for r in ['1M','3M','6M','YTD','1Y','All'] %}
+  <button type="button" class="btn-sm range-btn{% if r == 'All' %} active{% endif %}" data-range="{{ r }}">{{ r }}</button>
+  {% endfor %}
+</div>
+
+<h2>Value over time</h2>
+<div class="card">
+  <canvas id="chart-value-over-time" style="max-height:320px;"></canvas>
+</div>
+
+<h2>Net return rate <small style="color:var(--muted); font-weight:normal;">(value − principal) / principal</small></h2>
+<div class="card">
+  <canvas id="chart-net-return" style="max-height:320px;"></canvas>
+</div>
+{% else %}
+<h2>Value over time</h2>
+<div class="card">
+  <p style="color:var(--muted);">No snapshot history yet — backfill on the <a href="/snapshots">Snapshots</a> page.</p>
+</div>
+{% endif %}
+
+<h2>Allocation</h2>
+<div class="grid">
+  {% for dim, items in breakdowns.items() %}
+  <div class="card">
+    <h3>By {% if dim == "horizon" %}horizon sleeve{% else %}{{ dim.replace("_", " ") }}{% endif %}</h3>
+    {% if items %}
+      <canvas id="chart-{{ dim }}"></canvas>
+      <table style="margin-top:0.5rem;">
+        <tr><th>{% if dim == "horizon" %}horizon sleeve{% else %}{{ dim.replace("_"," ") }}{% endif %}</th><th class="num">Value</th><th class="num">%</th></tr>
+        {% for it in items %}
+        <tr>
+          <td>{{ it.label }}</td>
+          <td class="num">${{ "{:,.0f}".format(it.value) }}</td>
+          <td class="num">{{ "%.1f"|format(it.pct) }}%</td>
+        </tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <p style="color:var(--muted);">No holdings yet.</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+
+<h2>Holdings</h2>
+<div class="card">
+  {% if holdings %}
+  <table>
+    <tr>
+      <th>Account</th><th>Symbol</th><th>Class</th><th>Horizon sleeve</th>
+      <th class="num">Quantity</th><th class="num">Value</th><th>As of</th>
+    </tr>
+    {% for h in holdings %}
+    <tr>
+      <td>{{ h.account_name }}</td>
+      <td>{{ h.symbol }}</td>
+      <td>{{ h.asset_class }}</td>
+      <td>{{ h.horizon }}</td>
+      <td class="num">{{ "%.4f"|format(h.quantity) }}</td>
+      <td class="num">${{ "{:,.2f}".format(h.market_value) }}</td>
+      <td>{{ h.date }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p style="color:var(--muted);">No snapshots yet. Add some on the <a href="/snapshots">Snapshots</a> page.</p>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+  const palette = ['#0071e3','#00875a','#d97706','#c92a2a','#7048e8','#1098ad','#e8590c','#5c940d','#862e9c','#1971c2'];
+
+  const valueHistory = {{ value_history | tojson }};
+  const returnHistory = {{ return_history | tojson }};
+
+  function rangeCutoff(range) {
+    if (range === 'All') return '0000-00-00';
+    const today = new Date('{{ today }}');
+    const d = new Date(today);
+    if (range === 'YTD') { d.setMonth(0); d.setDate(1); }
+    else {
+      const days = {'1M':30,'3M':90,'6M':180,'1Y':365}[range];
+      d.setDate(d.getDate() - days);
+    }
+    return d.toISOString().slice(0,10);
+  }
+
+  function makeLineChart(ctx, label, data, valueKey, borderColor, fillRgba, fmt) {
+    return new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: data.map(p => p.date),
+        datasets: [{
+          label: label,
+          data: data.map(p => p[valueKey]),
+          borderColor: borderColor,
+          backgroundColor: fillRgba,
+          fill: true,
+          tension: 0.25,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          borderWidth: 2,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: { label: ctx => fmt(ctx.parsed.y) } },
+        },
+        scales: {
+          x: { ticks: { maxRotation: 0, autoSkipPadding: 20 } },
+          y: { ticks: { callback: fmt } },
+        },
+      },
+    });
+  }
+
+  const fmtUSD = v => '$' + (Math.abs(v) >= 1000 ? (v/1000).toFixed(1) + 'k' : v.toFixed(0));
+  const fmtPct = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
+
+  let votChart = null, retChart = null;
+  const votCtx = document.getElementById('chart-value-over-time');
+  const retCtx = document.getElementById('chart-net-return');
+  if (votCtx && valueHistory.length) {
+    votChart = makeLineChart(votCtx, 'Portfolio value', valueHistory, 'value', '#0071e3', 'rgba(0,113,227,0.12)', fmtUSD);
+  }
+  if (retCtx && returnHistory.length) {
+    const scaled = returnHistory.map(p => ({date: p.date, ratePct: p.rate * 100}));
+    retChart = makeLineChart(retCtx, 'Net return', scaled, 'ratePct', '#00875a', 'rgba(0,135,90,0.12)', fmtPct);
+  }
+
+  function applyRange(range) {
+    const cutoff = rangeCutoff(range);
+    if (votChart) {
+      const f = valueHistory.filter(p => p.date >= cutoff);
+      votChart.data.labels = f.map(p => p.date);
+      votChart.data.datasets[0].data = f.map(p => p.value);
+      votChart.update();
+    }
+    if (retChart) {
+      const f = returnHistory.filter(p => p.date >= cutoff);
+      retChart.data.labels = f.map(p => p.date);
+      retChart.data.datasets[0].data = f.map(p => p.rate * 100);
+      retChart.update();
+    }
+  }
+
+  document.querySelectorAll('#range-filter .range-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#range-filter .range-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      applyRange(btn.dataset.range);
+    });
+  });
+
+  const breakdowns = {{ breakdowns | tojson }};
+  for (const [dim, items] of Object.entries(breakdowns)) {
+    const ctx = document.getElementById('chart-' + dim);
+    if (!ctx || !items.length) continue;
+    new Chart(ctx, {
+      type: 'doughnut',
+      data: {
+        labels: items.map(x => x.label),
+        datasets: [{ data: items.map(x => x.value), backgroundColor: palette, borderWidth: 0 }],
+      },
+      options: { plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } }, cutout: '60%' },
+    });
+  }
+</script>
+{% endblock %}

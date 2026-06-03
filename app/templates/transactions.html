@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Transactions
+  <form method="post" action="/transactions/deduplicate" style="display:inline; margin-left:0.8rem;"
+        onsubmit="return confirm('Remove exact-duplicate transactions? A row is a duplicate when it matches another on (account, date, type, amount, symbol, quantity, note). The lowest-id of each group is kept.');">
+    <button type="submit" class="btn-sm btn-link"
+            title="Find and delete exact-duplicate transactions (e.g., from importing the same CSV twice).">
+      ⚒ Remove duplicates
+    </button>
+  </form>
+</h1>
+
+{% if request.query_params.get('msg') %}
+<div class="banner-info">{{ request.query_params.get('msg') }}</div>
+{% endif %}
+
+<div class="card">
+  <h3>Add transaction</h3>
+  <p style="color:var(--muted); font-size:0.85rem; margin:-0.3rem 0 0.6rem;">
+    <strong>amount</strong> is always positive (magnitude). For TWR/IRR, only
+    <em>deposit</em> and <em>withdraw</em> count as external cash flows.
+  </p>
+  <form method="post" action="/transactions">
+    <label>Date<input name="date" type="date" value="{{ today }}" required></label>
+    <label>Account
+      <select name="account_id" required>
+        {% for a in accounts %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Type
+      <select name="type" required>
+        <option value="deposit">Deposit</option>
+        <option value="withdraw">Withdraw</option>
+        <option value="buy">Buy</option>
+        <option value="sell">Sell</option>
+        <option value="dividend">Dividend</option>
+        <option value="interest">Interest</option>
+        <option value="fee">Fee</option>
+      </select>
+    </label>
+    <label>Instrument (optional)
+      <select name="instrument_id">
+        <option value="">—</option>
+        {% for i in instruments %}<option value="{{ i.id }}">{{ i.symbol }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Quantity<input name="quantity" type="number" step="any"></label>
+    <label>Price<input name="price" type="number" step="any"></label>
+    <label>Amount (USD)<input name="amount" type="number" step="any" required></label>
+    <label>Note<input name="note"></label>
+    <button type="submit">Add</button>
+  </form>
+</div>
+
+<form id="bulk-tx-form" method="post" action="/transactions/bulk-delete"></form>
+
+<div class="card">
+  <div class="toolbar">
+    <form method="get" action="/transactions" style="margin:0; gap:0.6rem;">
+      <label>Account:
+        <select name="account_id" onchange="this.form.submit()">
+          <option value="">All accounts</option>
+          {% for a in accounts %}
+          <option value="{{ a.id }}"{% if selected_account_id == a.id %} selected{% endif %}>{{ a.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Symbol:
+        <select name="instrument_id" onchange="this.form.submit()">
+          <option value="">All symbols</option>
+          {% for i in instruments_in_tx %}
+          <option value="{{ i.id }}"{% if selected_instrument_id == i.id %} selected{% endif %}>{{ i.symbol }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </form>
+    <span style="color:var(--muted); font-size:0.85rem;">
+      {% if selected_account_id is not none or selected_instrument_id is not none %}
+        Showing {{ shown_count }} of {{ total_count }}.
+        <a href="/transactions" class="btn btn-sm btn-link" style="margin-left:0.4rem;">Clear filters</a>
+      {% else %}
+        {{ total_count }} total.
+      {% endif %}
+    </span>
+    <button id="bulk-tx-btn" form="bulk-tx-form" type="submit"
+            class="btn-sm btn-danger" style="margin-left:auto;" disabled>Delete (0) selected</button>
+  </div>
+  <table>
+    <tr>
+      <th style="width:1.6rem;"><input type="checkbox" id="select-all-tx" form="bulk-tx-form" aria-label="Select all"></th>
+      <th>Date</th><th>Account</th><th>Type</th><th>Symbol</th>
+      <th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th><th>Note</th>
+      <th></th>
+    </tr>
+    {% for t in transactions %}
+    <tr>
+      <td><input type="checkbox" form="bulk-tx-form" name="ids" value="{{ t.id }}" class="tx-check" aria-label="Select row"></td>
+      <td>{{ t.date }}</td>
+      <td>{{ t.account_name }}</td>
+      <td>{{ t.type }}</td>
+      <td>{{ t.instrument_symbol or "—" }}</td>
+      <td class="num">{% if t.quantity is not none %}{{ "%.4f"|format(t.quantity) }}{% endif %}</td>
+      <td class="num">{% if t.price is not none %}${{ "%.2f"|format(t.price) }}{% endif %}</td>
+      <td class="num">${{ "{:,.2f}".format(t.amount) }}</td>
+      <td>{{ t.note or "" }}</td>
+      <td class="actions">
+        <a href="/transactions/{{ t.id }}/edit" class="btn btn-sm btn-link">Edit</a>
+        <form method="post" action="/transactions/{{ t.id }}/delete"
+              onsubmit="return confirm('Delete this {{ t.type }} on {{ t.date }}?');">
+          <button type="submit" class="btn-sm btn-danger">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="10" style="color:var(--muted);">No transactions yet.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<script>
+  (function () {
+    const form = document.getElementById('bulk-tx-form');
+    const btn  = document.getElementById('bulk-tx-btn');
+    const sa   = document.getElementById('select-all-tx');
+    const rows = () => document.querySelectorAll('.tx-check');
+    function update() {
+      const n = document.querySelectorAll('.tx-check:checked').length;
+      btn.textContent = `Delete (${n}) selected`;
+      btn.disabled = n === 0;
+      if (sa) {
+        const total = rows().length;
+        sa.checked = n > 0 && n === total;
+        sa.indeterminate = n > 0 && n < total;
+      }
+    }
+    if (sa) sa.addEventListener('change', () => {
+      rows().forEach(c => c.checked = sa.checked);
+      update();
+    });
+    rows().forEach(c => c.addEventListener('change', update));
+    form.addEventListener('submit', e => {
+      const n = document.querySelectorAll('.tx-check:checked').length;
+      if (n === 0 || !confirm(`Delete ${n} transaction(s)? This cannot be undone.`)) {
+        e.preventDefault();
+      }
+    });
+    update();
+  })();
+</script>
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Edit snapshot <small>#{{ snap.id }}</small></h1>
+
+<div class="card">
+  <form method="post" action="/snapshots/{{ snap.id }}/edit">
+    <label>Date<input name="date" type="date" value="{{ snap.date }}" required></label>
+    <label>Account
+      <select name="account_id" required>
+        {% for a in accounts %}
+        <option value="{{ a.id }}"{% if a.id == snap.account_id %} selected{% endif %}>{{ a.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Instrument
+      <select name="instrument_id" required>
+        {% for i in instruments %}
+        <option value="{{ i.id }}"{% if i.id == snap.instrument_id %} selected{% endif %}>{{ i.symbol }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Quantity<input name="quantity" type="number" step="any" value="{{ snap.quantity }}" required></label>
+    <label>Market value (USD)<input name="market_value" type="number" step="any" value="{{ snap.market_value }}" required></label>
+    <div style="display:flex; gap:0.5rem;">
+      <button type="submit">Save</button>
+      <a href="/snapshots" class="btn btn-link">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

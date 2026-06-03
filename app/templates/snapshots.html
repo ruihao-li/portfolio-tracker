@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Snapshots
+  <form method="post" action="/snapshots/rebuild-from-transactions" style="display:inline; margin-left: 0.8rem;"
+        onsubmit="return confirm('Rebuild today\'s snapshots from buy/sell transactions?\n\n• Accounts with no transactions: all their snapshots will be DELETED.\n• Closed positions in still-active accounts: today\'s snapshot zeroed.\n• Manual cash-only snapshots are also affected.');">
+    <button type="submit" class="btn-sm btn-link"
+            title="Reconcile snapshots with transactions: insert today's snapshot for each net-positive position, zero out positions with no current transactions.">
+      ⚒ Rebuild from transactions
+    </button>
+  </form>
+  <form method="post" action="/snapshots/refresh-prices" style="display:inline; margin-left: 0.4rem;"
+        onsubmit="return confirm('Fetch latest prices from yfinance and insert today\'s snapshot for all auto-priced positions?');">
+    <button type="submit" class="btn-sm btn-link" title="Insert today's snapshot for each auto-priced position using yfinance close prices.">
+      ↻ Refresh prices
+    </button>
+  </form>
+  <form method="post" action="/snapshots/backfill-history" style="display:inline; margin-left: 0.4rem;"
+        onsubmit="return confirm('Backfill month-end snapshots from earliest transaction to today, using yfinance for historical prices?\n\nThis may take ~30s while yfinance fetches each ticker. Symbols without yfinance data fall back to the most recent transaction price (LOCF).');">
+    <button type="submit" class="btn-sm btn-link"
+            title="One-time backfill of historical snapshots so TWR and shorter-window XIRR have something to chain.">
+      ⏪ Backfill history
+    </button>
+  </form>
+</h1>
+
+{% if request.query_params.get('msg') %}
+<div class="banner-info">{{ request.query_params.get('msg') }}</div>
+{% endif %}
+
+<div class="card">
+  <h3>Add / update snapshot</h3>
+  <p style="color:var(--muted); font-size:0.85rem; margin:-0.3rem 0 0.6rem;">
+    Re-submitting the same date + account + instrument replaces the previous snapshot.
+  </p>
+  <form method="post" action="/snapshots">
+    <label>Date<input name="date" type="date" value="{{ today }}" required></label>
+    <label>Account
+      <select name="account_id" required>
+        {% for a in accounts %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Instrument
+      <select name="instrument_id" required>
+        {% for i in instruments %}<option value="{{ i.id }}">{{ i.symbol }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Quantity<input name="quantity" type="number" step="any" required></label>
+    <label>Market value (USD)<input name="market_value" type="number" step="any" required></label>
+    <button type="submit">Save</button>
+  </form>
+</div>
+
+<form id="bulk-sn-form" method="post" action="/snapshots/bulk-delete"></form>
+
+<div class="card">
+  <div class="toolbar">
+    <span style="color:var(--muted); font-size:0.85rem;">
+      {% if show_zero %}
+        Showing all {{ total_count }} snapshot row(s), including zero-quantity closure markers.
+        <a href="/snapshots" class="btn btn-sm btn-link" style="margin-left:0.5rem;">Hide zero rows</a>
+      {% else %}
+        Showing {{ shown_count }} non-zero of {{ total_count }} snapshot row(s).
+        <a href="/snapshots?show_zero=true" class="btn btn-sm btn-link" style="margin-left:0.5rem;">Show zero rows</a>
+      {% endif %}
+    </span>
+    <button id="bulk-sn-btn" form="bulk-sn-form" type="submit"
+            class="btn-sm btn-danger" disabled style="margin-left:auto;">Delete (0) selected</button>
+  </div>
+  <table>
+    <tr>
+      <th style="width:1.6rem;"><input type="checkbox" id="select-all-sn" form="bulk-sn-form" aria-label="Select all"></th>
+      <th>Date</th><th>Account</th><th>Symbol</th>
+      <th class="num">Quantity</th><th class="num">Market value</th>
+      <th></th>
+    </tr>
+    {% for s in snapshots %}
+    <tr>
+      <td><input type="checkbox" form="bulk-sn-form" name="ids" value="{{ s.id }}" class="sn-check" aria-label="Select row"></td>
+      <td>{{ s.date }}</td>
+      <td>{{ s.account_name }}</td>
+      <td>{{ s.instrument_symbol }}</td>
+      <td class="num">{{ "%.4f"|format(s.quantity) }}</td>
+      <td class="num">${{ "{:,.2f}".format(s.market_value) }}</td>
+      <td class="actions">
+        <a href="/snapshots/{{ s.id }}/edit" class="btn btn-sm btn-link">Edit</a>
+        <form method="post" action="/snapshots/{{ s.id }}/delete"
+              onsubmit="return confirm('Delete snapshot for {{ s.instrument_symbol }} on {{ s.date }}?');">
+          <button type="submit" class="btn-sm btn-danger">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" style="color:var(--muted);">No snapshots yet.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<script>
+  (function () {
+    const form = document.getElementById('bulk-sn-form');
+    const btn  = document.getElementById('bulk-sn-btn');
+    const sa   = document.getElementById('select-all-sn');
+    const rows = () => document.querySelectorAll('.sn-check');
+    function update() {
+      const n = document.querySelectorAll('.sn-check:checked').length;
+      btn.textContent = `Delete (${n}) selected`;
+      btn.disabled = n === 0;
+      if (sa) {
+        const total = rows().length;
+        sa.checked = n > 0 && n === total;
+        sa.indeterminate = n > 0 && n < total;
+      }
+    }
+    if (sa) sa.addEventListener('change', () => {
+      rows().forEach(c => c.checked = sa.checked);
+      update();
+    });
+    rows().forEach(c => c.addEventListener('change', update));
+    form.addEventListener('submit', e => {
+      const n = document.querySelectorAll('.sn-check:checked').length;
+      if (n === 0 || !confirm(`Delete ${n} snapshot(s)? This cannot be undone.`)) {
+        e.preventDefault();
+      }
+    });
+    update();
+  })();
+</script>
+{% endblock %}

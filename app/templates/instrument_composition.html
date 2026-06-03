@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Composition <small>· {{ instrument.symbol }}{% if instrument.name %} — {{ instrument.name }}{% endif %}</small></h1>
+
+{% if request.query_params.get('error') %}
+<div class="banner-error">{{ request.query_params.get('error') }}</div>
+{% endif %}
+
+<div class="card">
+  <p style="color:var(--muted); font-size:0.9rem; margin:0 0 0.8rem;">
+    For instruments like target-date funds that hold multiple asset classes, enter the
+    breakdown here. Weights must sum to <strong>100</strong>. Leave all blank (or zero)
+    to remove the composition — allocations then fall back to the single
+    <code>asset_class = {{ instrument.asset_class }}</code> field.
+  </p>
+  <form method="post" action="/instruments/{{ instrument.id }}/composition" style="display:block;">
+    <table style="max-width: 400px;">
+      <thead>
+        <tr><th>Asset class</th><th class="num">Weight (%)</th></tr>
+      </thead>
+      <tbody>
+      {% for cls in asset_classes %}
+        <tr>
+          <td><code>{{ cls }}</code></td>
+          <td class="num">
+            <input name="weight_{{ cls }}" type="number" step="0.01" min="0" max="100"
+                   value="{% if existing.get(cls) is not none %}{{ '%g'|format(existing[cls]) }}{% endif %}"
+                   style="width: 6rem; text-align:right;">
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <div style="display:flex; gap:0.6rem; margin-top: 0.8rem;">
+      <button type="submit">Save</button>
+      <a href="/instruments" class="btn btn-link">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

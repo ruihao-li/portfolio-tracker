@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Import preview <small>· {{ source_label }}</small></h1>
+
+<div class="banner-info">
+  <strong>{{ row_count }}</strong> row(s) ready to import.
+  {% if warnings %}
+    <strong>{{ warnings|length }}</strong> row(s) skipped during conversion.
+  {% endif %}
+</div>
+
+{% if warnings %}
+<div class="card">
+  <details>
+    <summary style="cursor:pointer; font-weight:600;">Conversion warnings ({{ warnings|length }})</summary>
+    <ul style="margin: 0.5rem 0 0; padding-left: 1.2rem; font-size: 0.88rem; color: var(--muted);">
+      {% for w in warnings %}<li>{{ w }}</li>{% endfor %}
+    </ul>
+  </details>
+</div>
+{% endif %}
+
+<form method="post" action="/import/execute" style="display:block;">
+  <input type="hidden" name="source" value="{{ source }}">
+  <textarea name="canonical_csv" style="position:absolute; left:-9999px; width:1px; height:1px;"
+            aria-hidden="true">{{ canonical_csv }}</textarea>
+
+  <div class="card">
+    <h3>Map source accounts → portfolio accounts</h3>
+    <p style="color:var(--muted); font-size:0.88rem; margin:-0.3rem 0 0.6rem;">
+      Each source account name found in the CSV. Pick an existing account to merge into,
+      or "Create new" to add a brand-new account with the name and settings you choose here.
+    </p>
+    <table>
+      <thead>
+        <tr><th>Source account</th><th>Map to</th><th>New account details</th></tr>
+      </thead>
+      <tbody>
+      {% for src in source_accounts %}
+        {% set default = default_targets.get(src, "__new__") %}
+        <tr>
+          <td><code>{{ src }}</code></td>
+          <td>
+            <input type="hidden" name="src_keys" value="{{ src }}">
+            <select name="src_targets" class="account-target" data-row="{{ loop.index0 }}" style="min-width: 18rem;">
+              <option value="__new__"{% if default == "__new__" %} selected{% endif %}>+ Create new: "{{ src }}"</option>
+              {% for a in existing_accounts %}
+                <option value="{{ a.name }}"{% if a.name == default %} selected{% endif %}>Existing: {{ a.name }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td>
+            <div class="new-account-fields" data-row="{{ loop.index0 }}"
+                 style="display:grid; grid-template-columns: minmax(12rem, 1.4fr) minmax(9rem, 1fr) minmax(12rem, 1fr); gap:0.45rem;">
+              <input name="new_account_names" value="{{ src }}" placeholder="Account name" aria-label="New account name">
+              <input name="new_account_custodians" placeholder="Custodian" aria-label="New account custodian">
+              <select name="new_account_tax_treatments" aria-label="New account tax treatment">
+                <option value="taxable">Taxable</option>
+                <option value="tax_deferred">Tax-deferred</option>
+                <option value="tax_free">Tax-free</option>
+              </select>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if missing_symbols %}
+  <div class="card">
+    <h3>Instruments to be auto-created</h3>
+    <p style="color:var(--muted); font-size:0.88rem; margin:-0.3rem 0 0.6rem;">
+      These symbols appear in the import but don't exist in your instruments table yet.
+      They'll be added with sensible defaults for this source
+      {% if source == 'ibkr' %}(equity, auto-price ON, name from yfinance){% endif %}
+      {% if source == 'fidelity' %}(other, auto-price OFF — these are typically private 401k funds){% endif %}.
+      You can edit them on the Instruments page after import.
+    </p>
+    <p style="font-family: ui-monospace, monospace; font-size: 0.88rem;">
+      {{ missing_symbols | join(", ") }}
+    </p>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <div style="display:flex; gap:0.6rem;">
+      <button type="submit">Import {{ row_count }} row(s)</button>
+      <a href="/import" class="btn btn-link">Cancel</a>
+    </div>
+  </div>
+</form>
+
+<script>
+  (function () {
+    function syncFields(select) {
+      const fields = document.querySelector(`.new-account-fields[data-row="${select.dataset.row}"]`);
+      if (!fields) return;
+      const creating = select.value === '__new__';
+      fields.style.opacity = creating ? '1' : '0.35';
+    }
+    document.querySelectorAll('.account-target').forEach(select => {
+      select.addEventListener('change', () => syncFields(select));
+      syncFields(select);
+    });
+  })();
+</script>
+{% endblock %}

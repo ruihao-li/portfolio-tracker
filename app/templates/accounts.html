@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Accounts</h1>
+
+{% if request.query_params.get('error') %}
+<div class="banner-error">{{ request.query_params.get('error') }}</div>
+{% endif %}
+
+<div class="card">
+  <h3>Add account</h3>
+  <form method="post" action="/accounts">
+    <label>Name<input name="name" required></label>
+    <label>Custodian<input name="custodian" placeholder="Fidelity, Vanguard, ..."></label>
+    <label>Tax treatment
+      <select name="tax_treatment" required>
+        <option value="taxable">Taxable</option>
+        <option value="tax_deferred">Tax-deferred (401k, Traditional IRA)</option>
+        <option value="tax_free">Tax-free (Roth IRA, HSA)</option>
+      </select>
+    </label>
+    <button type="submit">Add</button>
+  </form>
+</div>
+
+<div class="card">
+  <div class="toolbar">
+    <span style="color:var(--muted); font-size:0.85rem;">Drag rows by the ⋮⋮ handle to reorder.</span>
+    <form method="post" action="/accounts/sort" style="margin-left:auto;">
+      <label>Sort by:
+        <select name="by" onchange="this.form.submit()">
+          <option value="">(custom order)</option>
+          <option value="name">Name (A→Z)</option>
+          <option value="tax_treatment">Tax treatment</option>
+          <option value="custodian">Custodian</option>
+        </select>
+      </label>
+    </form>
+  </div>
+  <table>
+    <thead>
+      <tr><th></th><th>Name</th><th>Custodian</th><th>Tax treatment</th><th></th></tr>
+    </thead>
+    <tbody id="accounts-tbody" class="sortable">
+    {% for a in accounts %}
+      {% set holdings = holdings_by_account.get(a.id, []) %}
+      <tr id="acct-{{ a.id }}" data-id="{{ a.id }}">
+        <td class="drag-handle" title="Drag to reorder">⋮⋮</td>
+        <td>
+          <button type="button"
+                  class="btn-sm btn-link account-toggle"
+                  data-target="{{ a.id }}"
+                  aria-expanded="false"
+                  aria-controls="acct-detail-{{ a.id }}"
+                  title="Show instruments in this account">
+            <span class="toggle-icon" aria-hidden="true">▸</span>
+            {{ a.name }}
+            <span style="color:var(--muted);">({{ holdings|length }})</span>
+          </button>
+        </td>
+        <td>{{ a.custodian or "—" }}</td>
+        <td>{{ a.tax_treatment }}</td>
+        <td class="actions">
+          <a href="/accounts/{{ a.id }}/edit" class="btn btn-sm btn-link">Edit</a>
+          <form method="post" action="/accounts/{{ a.id }}/delete"
+                onsubmit="return confirm('Delete account &quot;{{ a.name }}&quot;? Blocked if any transactions or snapshots reference it.');">
+            <button type="submit" class="btn-sm btn-danger">Delete</button>
+          </form>
+        </td>
+      </tr>
+      <tr id="acct-detail-{{ a.id }}" data-detail-for="{{ a.id }}" hidden>
+        <td></td>
+        <td colspan="4">
+          {% if holdings %}
+          <table style="font-size:0.86rem; margin:0.1rem 0 0.45rem;">
+            <thead>
+              <tr>
+                <th>Instrument</th><th>Name</th><th>Class</th><th>Horizon sleeve</th>
+                <th class="num">Quantity</th><th class="num">Value</th><th>As of</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for h in holdings %}
+              <tr>
+                <td>{{ h.symbol }}</td>
+                <td>{{ h.instrument_name or "—" }}</td>
+                <td>{{ h.asset_class }}</td>
+                <td>
+                  <form method="post"
+                        action="/accounts/{{ a.id }}/instruments/{{ h.instrument_id }}/horizon"
+                        style="display:inline; margin:0;">
+                    <select name="horizon" onchange="this.form.submit()"
+                            style="padding:0.2rem 0.35rem; font-size:0.85rem; border-radius:5px;">
+                      {% for v in horizons %}
+                      <option value="{{ v }}"{% if h.horizon == v %} selected{% endif %}>{{ v }}</option>
+                      {% endfor %}
+                    </select>
+                  </form>
+                </td>
+                <td class="num">{{ "%.4f"|format(h.quantity) }}</td>
+                <td class="num">${{ "{:,.2f}".format(h.market_value) }}</td>
+                <td>{{ h.date }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% else %}
+          <span style="color:var(--muted); font-size:0.86rem;">No current instruments in this account.</span>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" style="color:var(--muted);">No accounts yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<style>
+  .account-toggle {
+    border-color: transparent;
+    padding-left: 0.25rem;
+    padding-right: 0.4rem;
+    text-align: left;
+  }
+  .account-toggle:hover {
+    border-color: #d2d2d7;
+  }
+  .toggle-icon {
+    display: inline-block;
+    width: 1rem;
+    color: var(--muted);
+  }
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+<script>
+  (function () {
+    const tbody = document.getElementById('accounts-tbody');
+    if (!tbody || !window.Sortable) return;
+    new Sortable(tbody, {
+      handle: '.drag-handle',
+      animation: 150,
+      onEnd: function () {
+        const accountRows = Array.from(tbody.querySelectorAll('tr[data-id]'));
+        accountRows.forEach(tr => {
+          const detail = tbody.querySelector(`tr[data-detail-for="${tr.dataset.id}"]`);
+          tbody.appendChild(tr);
+          if (detail) tbody.appendChild(detail);
+        });
+        const ids = accountRows.map(tr => tr.dataset.id);
+        const body = ids.map(id => 'ids=' + encodeURIComponent(id)).join('&');
+        fetch('/accounts/reorder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body,
+        });
+      }
+    });
+
+    function setOpen(btn, open) {
+        const detail = document.getElementById(`acct-detail-${btn.dataset.target}`);
+        if (!detail) return;
+        detail.hidden = !open;
+        btn.setAttribute('aria-expanded', String(open));
+        btn.title = open ? 'Hide instruments in this account' : 'Show instruments in this account';
+        const icon = btn.querySelector('.toggle-icon');
+        if (icon) icon.textContent = open ? '▾' : '▸';
+    }
+
+    tbody.querySelectorAll('.account-toggle').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const detail = document.getElementById(`acct-detail-${btn.dataset.target}`);
+        if (!detail) return;
+        setOpen(btn, detail.hidden);
+      });
+    });
+
+    const openAccount = new URLSearchParams(window.location.search).get('open');
+    if (openAccount) {
+      const btn = tbody.querySelector(`.account-toggle[data-target="${openAccount}"]`);
+      if (btn) setOpen(btn, true);
+    }
+  })();
+</script>
+{% endblock %}

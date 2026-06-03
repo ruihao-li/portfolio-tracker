@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Edit transaction <small>#{{ tx.id }}</small></h1>
+
+<div class="card">
+  <form method="post" action="/transactions/{{ tx.id }}/edit">
+    <label>Date<input name="date" type="date" value="{{ tx.date }}" required></label>
+    <label>Account
+      <select name="account_id" required>
+        {% for a in accounts %}
+        <option value="{{ a.id }}"{% if a.id == tx.account_id %} selected{% endif %}>{{ a.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Type
+      <select name="type" required>
+        {% for v, label in [
+          ('deposit','Deposit'),('withdraw','Withdraw'),
+          ('buy','Buy'),('sell','Sell'),
+          ('dividend','Dividend'),('interest','Interest'),('fee','Fee')
+        ] %}
+        <option value="{{ v }}"{% if tx.type == v %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Instrument (optional)
+      <select name="instrument_id">
+        <option value=""{% if tx.instrument_id is none %} selected{% endif %}>—</option>
+        {% for i in instruments %}
+        <option value="{{ i.id }}"{% if i.id == tx.instrument_id %} selected{% endif %}>{{ i.symbol }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Quantity<input name="quantity" type="number" step="any"
+        value="{% if tx.quantity is not none %}{{ tx.quantity }}{% endif %}"></label>
+    <label>Price<input name="price" type="number" step="any"
+        value="{% if tx.price is not none %}{{ tx.price }}{% endif %}"></label>
+    <label>Amount (USD)<input name="amount" type="number" step="any" value="{{ tx.amount }}" required></label>
+    <label>Note<input name="note" value="{{ tx.note or '' }}"></label>
+    <div style="display:flex; gap:0.5rem;">
+      <button type="submit">Save</button>
+      <a href="/transactions" class="btn btn-link">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

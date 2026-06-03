@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Edit account <small>#{{ acct.id }}</small></h1>
+
+<div class="card">
+  <form method="post" action="/accounts/{{ acct.id }}/edit">
+    <label>Name<input name="name" value="{{ acct.name }}" required></label>
+    <label>Custodian<input name="custodian" value="{{ acct.custodian or '' }}"></label>
+    <label>Tax treatment
+      <select name="tax_treatment" required>
+        {% for v, label in [
+          ('taxable','Taxable'),
+          ('tax_deferred','Tax-deferred (401k, Traditional IRA)'),
+          ('tax_free','Tax-free (Roth IRA, HSA)')
+        ] %}
+        <option value="{{ v }}"{% if acct.tax_treatment == v %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div style="display:flex; gap:0.5rem;">
+      <button type="submit">Save</button>
+      <a href="/accounts" class="btn btn-link">Cancel</a>
+    </div>
+  </form>
+  <p style="color:var(--muted); font-size:0.85rem; margin-top:0.8rem;">
+    Renaming changes how this account appears everywhere historically, since transactions
+    and snapshots reference it by id. Past records keep working but their displayed label
+    will reflect the new name.
+  </p>
+</div>
+{% endblock %}

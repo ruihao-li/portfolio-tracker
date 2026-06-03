@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Edit instrument <small>#{{ instrument.id }}</small></h1>
+
+<div class="card">
+  <form method="post" action="/instruments/{{ instrument.id }}/edit">
+    <label>Symbol<input name="symbol" value="{{ instrument.symbol }}" required></label>
+    <label>Name <span style="color:var(--muted);">(optional)</span>
+      <input name="name" value="{{ instrument.name or '' }}">
+    </label>
+    <label>Asset class
+      <select name="asset_class" required>
+        {% for v, label in asset_class_options %}
+        <option value="{{ v }}"{% if instrument.asset_class == v %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label style="flex-direction:row; align-items:center; gap:0.4rem; color: var(--fg);">
+      <input type="checkbox" name="auto_price" value="on"{% if instrument.auto_price %} checked{% endif %}>
+      Auto-fetch price (yfinance)
+    </label>
+    <div style="display:flex; gap:0.5rem;">
+      <button type="submit">Save</button>
+      <a href="/instruments" class="btn btn-link">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

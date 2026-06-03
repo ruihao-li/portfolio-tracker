@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Import CSV</h1>
+
+{% if error %}
+<div class="banner-error">{{ error }}</div>
+{% endif %}
+
+{% if result %}
+<div class="card" style="border-left: 4px solid {% if result.errors %}var(--neg){% else %}var(--pos){% endif %};">
+  <h3>{{ result.kind | capitalize }} import result</h3>
+  <p><strong>{{ result.imported }}</strong> row(s) imported.
+     {% if result.errors %}<strong>{{ result.errors|length }}</strong> row(s) skipped.{% endif %}</p>
+  {% if result.created_accounts %}
+    <p style="color:var(--muted);">Created accounts: {{ result.created_accounts | join(", ") }}</p>
+  {% endif %}
+  {% if result.created_instruments %}
+    <p style="color:var(--muted);">Created instruments: {{ result.created_instruments | join(", ") }}</p>
+  {% endif %}
+  {% if result.errors %}
+    <details open>
+      <summary style="cursor:pointer;">Errors / warnings</summary>
+      <ul style="margin: 0.5rem 0 0; padding-left: 1.2rem; color: var(--neg); font-size: 0.9rem;">
+        {% for e in result.errors %}<li>{{ e }}</li>{% endfor %}
+      </ul>
+    </details>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <h3>Snapshots</h3>
+  <p style="color:var(--muted); font-size:0.88rem; margin:0 0 0.6rem;">
+    Required columns: <code>date, account, symbol, quantity, market_value</code>.
+    <code>date</code> in <code>YYYY-MM-DD</code>. <code>account</code> and <code>symbol</code> must already exist.
+    Re-importing the same <code>(date, account, symbol)</code> overwrites the prior value.
+  </p>
+  <details style="margin-bottom: 0.6rem;">
+    <summary style="cursor:pointer; color: var(--accent); font-size:0.88rem;">Example</summary>
+    <pre style="background:#f5f5f7; padding:0.6rem; border-radius:6px; font-size:0.82rem; overflow-x:auto;">date,account,symbol,quantity,market_value
+2026-06-01,Fidelity Brokerage,VTI,100,25600.00
+2026-06-01,Vanguard Roth IRA,BND,120,9050.00
+2026-06-01,HYSA,HYSA-USD,30450,30450.00</pre>
+  </details>
+  <form method="post" action="/snapshots/import" enctype="multipart/form-data"
+        style="display: block;">
+    <label style="font-size:0.85rem;">Paste CSV / TSV
+      <textarea name="paste" rows="6" style="width:100%; font-family: ui-monospace, monospace; font-size:0.85rem;
+               padding:0.55rem; border:1px solid #d2d2d7; border-radius:7px;"></textarea>
+    </label>
+    <div style="display:flex; gap:0.8rem; align-items:end; margin-top:0.5rem;">
+      <label style="font-size:0.85rem; flex:1;">…or upload a file
+        <input type="file" name="file" accept=".csv,.tsv,.txt">
+      </label>
+      <button type="submit">Import snapshots</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h3>Transactions</h3>
+  <p style="color:var(--muted); font-size:0.88rem; margin:0 0 0.6rem;">
+    Pick a <strong>Source format</strong> to handle broker-specific quirks. For <em>Generic</em>:
+    required columns are <code>date, account, type, amount</code>; optional <code>symbol, quantity, price, note</code>.
+    Imports show a preview where you map or create accounts before rows are saved.
+  </p>
+  <details style="margin-bottom: 0.6rem;">
+    <summary style="cursor:pointer; color: var(--accent); font-size:0.88rem;">Generic-format example</summary>
+    <pre style="background:#f5f5f7; padding:0.6rem; border-radius:6px; font-size:0.82rem; overflow-x:auto;">date,account,type,amount,symbol,quantity,price,note
+2026-05-01,Fidelity Brokerage,deposit,2000,,,,Monthly contribution
+2026-05-02,Fidelity Brokerage,buy,1280,VTI,5,256,
+2026-05-15,Vanguard Roth IRA,dividend,42.50,BND,,,Quarterly distribution</pre>
+  </details>
+  <form method="post" action="/import/preview" enctype="multipart/form-data" style="display: block;">
+    <label style="font-size:0.85rem;">Source format
+      <select name="source">
+        <option value="generic">Generic (canonical CSV)</option>
+        <option value="fidelity">Fidelity transaction history</option>
+        <option value="ibkr">Interactive Brokers Activity Statement</option>
+        <option value="robinhood">Robinhood account history</option>
+      </select>
+    </label>
+    <label style="font-size:0.85rem;">Paste CSV / TSV
+      <textarea name="paste" rows="6" style="width:100%; font-family: ui-monospace, monospace; font-size:0.85rem;
+               padding:0.55rem; border:1px solid #d2d2d7; border-radius:7px;"></textarea>
+    </label>
+    <div style="display:flex; gap:0.8rem; align-items:end; margin-top:0.5rem;">
+      <label style="font-size:0.85rem; flex:1;">…or upload a file
+        <input type="file" name="file" accept=".csv,.tsv,.txt">
+      </label>
+      <button type="submit">Continue</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
