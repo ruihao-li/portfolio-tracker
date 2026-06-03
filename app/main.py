@@ -36,6 +36,95 @@ _ASSET_CLASS_OPTIONS = (
 _ASSET_CLASSES = tuple(v for v, _ in _ASSET_CLASS_OPTIONS)
 
 
+def _split_adjustment_events(txs) -> list[tuple[str, float]]:
+    """Infer zero-cash quantity-only split adjustments from buy/sell rows."""
+    events: list[tuple[str, float]] = []
+    running_qty = 0.0
+    for t in txs:
+        qty = t["qty"] or 0.0
+        signed_qty = qty if t["type"] == "buy" else -qty
+        before = running_qty
+        after = running_qty + signed_qty
+        is_adjustment = (
+            qty > 0
+            and abs(t["amount"] or 0.0) < 0.0001
+            and (t["price"] or 0.0) <= 0
+        )
+        if is_adjustment and before > 0.0001 and after > 0.0001:
+            ratio = after / before
+            if abs(ratio - 1.0) > 0.01:
+                events.append((t["date"], ratio))
+        running_qty = after
+    return events
+
+
+def _price_correction_for_target(
+    base_correction: float, split_events: list[tuple[str, float]], target: str
+) -> float:
+    """Return the yfinance close multiplier for this transaction quantity scale."""
+    correction = base_correction
+    if correction < 1.5 and correction > (1 / 1.5):
+        return correction
+    for event_date, ratio in split_events:
+        if event_date <= target and ratio > 0:
+            correction /= ratio
+    return 1.0 if 0.95 <= correction <= 1.05 else correction
+
+
+def _write_snapshot_if_changed(
+    conn, date_: str, account_id: int, instrument_id: int, quantity: float,
+    market_value: float, preserve_existing: bool = False
+) -> str:
+    """Insert/update a snapshot only when needed; return created/updated/unchanged/preserved."""
+    existing = conn.execute(
+        """SELECT quantity, market_value FROM snapshots
+           WHERE date=? AND account_id=? AND instrument_id=?""",
+        (date_, account_id, instrument_id),
+    ).fetchone()
+    if existing:
+        if preserve_existing:
+            return "preserved"
+        if (
+            abs((existing["quantity"] or 0.0) - quantity) < 0.000001
+            and abs((existing["market_value"] or 0.0) - market_value) < 0.005
+        ):
+            return "unchanged"
+        conn.execute(
+            """UPDATE snapshots
+                  SET quantity=?, market_value=?
+                WHERE date=? AND account_id=? AND instrument_id=?""",
+            (quantity, market_value, date_, account_id, instrument_id),
+        )
+        return "updated"
+    conn.execute(
+        """INSERT INTO snapshots
+             (date, account_id, instrument_id, quantity, market_value)
+           VALUES (?,?,?,?,?)""",
+        (date_, account_id, instrument_id, quantity, market_value),
+    )
+    return "created"
+
+
+def _backfill_targets(
+    start_iso: str, today_iso: str, current_month_snapshot_dates: list[str]
+) -> list[str]:
+    from calendar import monthrange
+
+    targets: list[str] = []
+    y, m = int(start_iso[:4]), int(start_iso[5:7])
+    ty, tm = int(today_iso[:4]), int(today_iso[5:7])
+    while (y, m) <= (ty, tm):
+        last = monthrange(y, m)[1]
+        d = f"{y:04d}-{m:02d}-{last:02d}"
+        if d > today_iso:
+            d = today_iso
+        targets.append(d)
+        m += 1
+        if m > 12:
+            m, y = 1, y + 1
+    return sorted(set(targets + current_month_snapshot_dates))
+
+
 def _window_start(today: date, label: str, conn) -> str | None:
     if label == "YTD":
         return date(today.year, 1, 1).isoformat()
@@ -722,11 +811,11 @@ def deduplicate_transactions():
     """Remove exact-duplicate transactions, keeping the lowest id per group.
 
     Two transactions are duplicates iff they match on:
-      (account_id, date, type, amount, instrument_id, quantity, note).
+      (account_id, date, type, amount, instrument_id, quantity, price, note).
     """
     with get_conn() as conn:
         rows = conn.execute(
-            """SELECT id, account_id, date, type, amount, instrument_id, quantity, note
+            """SELECT id, account_id, date, type, amount, instrument_id, quantity, price, note
                FROM transactions ORDER BY id"""
         ).fetchall()
         seen: dict = {}
@@ -734,7 +823,7 @@ def deduplicate_transactions():
         for r in rows:
             key = importer._tx_dedup_key(
                 r["account_id"], r["date"], r["type"], r["amount"],
-                r["instrument_id"], r["quantity"], r["note"],
+                r["instrument_id"], r["quantity"], r["price"], r["note"],
             )
             if key in seen:
                 to_delete.append(r["id"])
@@ -1007,15 +1096,17 @@ def backfill_snapshot_history():
     yfinance close on-or-before it; fall back to the most recent transaction
     price (LOCF) for symbols yfinance can't find (e.g. private 403(b) CITs).
 
-    Idempotent (INSERT OR REPLACE on the (date, account, instrument) key).
-    Existing today-snapshots remain authoritative — the historical rows
-    enable TWR + shorter-window XIRR; today's value stays as-is.
+    Idempotent on the (date, account, instrument) key: unchanged rows are left
+    alone, changed historical rows are updated, and existing today-snapshots
+    remain authoritative.
     """
     import bisect
-    from calendar import monthrange
 
     today_iso = date.today().isoformat()
-    inserted = 0
+    created = 0
+    updated = 0
+    unchanged = 0
+    preserved = 0
     missing_price: set[str] = set()
     yf_errors: list[str] = []
 
@@ -1028,20 +1119,17 @@ def backfill_snapshot_history():
             )
         start_iso = rng["lo"]
 
-        # Month-end target dates (last calendar day; clamped to today).
-        targets: list[str] = []
-        y, m = int(start_iso[:4]), int(start_iso[5:7])
-        ty, tm = int(today_iso[:4]), int(today_iso[5:7])
-        while (y, m) <= (ty, tm):
-            last = monthrange(y, m)[1]
-            d = f"{y:04d}-{m:02d}-{last:02d}"
-            if d > today_iso:
-                d = today_iso
-            targets.append(d)
-            m += 1
-            if m > 12:
-                m, y = 1, y + 1
-        targets = sorted(set(targets))
+        current_month_start = date.today().replace(day=1).isoformat()
+        current_month_snapshot_dates = [
+            r["date"]
+            for r in conn.execute(
+                """SELECT DISTINCT date FROM snapshots
+                   WHERE date >= ? AND date <= ?
+                   ORDER BY date""",
+                (current_month_start, today_iso),
+            ).fetchall()
+        ]
+        targets = _backfill_targets(start_iso, today_iso, current_month_snapshot_dates)
 
         # Fetch yfinance daily series once per auto-priced symbol over the full range.
         auto_syms = [
@@ -1066,7 +1154,8 @@ def backfill_snapshot_history():
                 p["account_id"], p["instrument_id"], p["symbol"], bool(p["is_cash"])
             )
             txs = conn.execute(
-                """SELECT date, type, COALESCE(quantity, 0) AS qty, COALESCE(price, 0) AS price
+                """SELECT date, type, COALESCE(quantity, 0) AS qty,
+                          COALESCE(price, 0) AS price, COALESCE(amount, 0) AS amount
                    FROM transactions
                    WHERE account_id=? AND instrument_id=? AND type IN ('buy','sell')
                    ORDER BY date""",
@@ -1092,6 +1181,7 @@ def backfill_snapshot_history():
                 i = bisect.bisect_right(yf_dates, first_tx_date) - 1
                 if i >= 0 and yf_series[i][1] > 0 and first_tx_price > 0:
                     correction = first_tx_price / yf_series[i][1]
+            split_events = _split_adjustment_events(txs)
             had_position = False
 
             for target in targets:
@@ -1109,13 +1199,18 @@ def backfill_snapshot_history():
                     # zero-mv marker at the closure month so holdings_at on
                     # later dates correctly excludes this pair.
                     if had_position:
-                        conn.execute(
-                            """INSERT OR REPLACE INTO snapshots
-                                 (date, account_id, instrument_id, quantity, market_value)
-                               VALUES (?,?,?,0,0)""",
-                            (target, acct, inst),
+                        result = _write_snapshot_if_changed(
+                            conn, target, acct, inst, 0.0, 0.0,
+                            preserve_existing=(target == today_iso),
                         )
-                        inserted += 1
+                        if result == "created":
+                            created += 1
+                        elif result == "updated":
+                            updated += 1
+                        elif result == "unchanged":
+                            unchanged += 1
+                        elif result == "preserved":
+                            preserved += 1
                         had_position = False
                     continue
                 if is_cash and abs(net_qty) < 0.0001:
@@ -1125,7 +1220,10 @@ def backfill_snapshot_history():
                 if yf_series:
                     i = bisect.bisect_right(yf_dates, target) - 1
                     if i >= 0:
-                        price = yf_series[i][1] * correction
+                        target_correction = _price_correction_for_target(
+                            correction, split_events, target
+                        )
+                        price = yf_series[i][1] * target_correction
                 if not price or price <= 0:
                     i = bisect.bisect_right(tx_p_dates, target) - 1
                     if i >= 0:
@@ -1135,19 +1233,34 @@ def backfill_snapshot_history():
                     continue
 
                 mv = round(net_qty * price, 2)
-                conn.execute(
-                    """INSERT OR REPLACE INTO snapshots
-                         (date, account_id, instrument_id, quantity, market_value)
-                       VALUES (?,?,?,?,?)""",
-                    (target, acct, inst, net_qty, mv),
+                result = _write_snapshot_if_changed(
+                    conn, target, acct, inst, net_qty, mv,
+                    preserve_existing=(target == today_iso),
                 )
-                inserted += 1
+                if result == "created":
+                    created += 1
+                elif result == "updated":
+                    updated += 1
+                elif result == "unchanged":
+                    unchanged += 1
+                elif result == "preserved":
+                    preserved += 1
                 had_position = True
 
     parts = [
-        f"Backfilled {inserted} snapshot(s) across {len(targets)} month-end(s) "
+        f"Backfill checked {len(targets)} target date(s) "
         f"from {start_iso} to {today_iso}."
     ]
+    changes = []
+    if created:
+        changes.append(f"created {created}")
+    if updated:
+        changes.append(f"updated {updated}")
+    if unchanged:
+        changes.append(f"unchanged {unchanged}")
+    if preserved:
+        changes.append(f"preserved today {preserved}")
+    parts.append("; ".join(changes) + "." if changes else "No snapshot rows needed changes.")
     if missing_price:
         parts.append(f"No price found for: {', '.join(sorted(missing_price))}.")
     if yf_errors:

@@ -2,7 +2,7 @@
 {% block content %}
 <h1>Transactions
   <form method="post" action="/transactions/deduplicate" style="display:inline; margin-left:0.8rem;"
-        onsubmit="return confirm('Remove exact-duplicate transactions? A row is a duplicate when it matches another on (account, date, type, amount, symbol, quantity, note). The lowest-id of each group is kept.');">
+        onsubmit="return confirm('Remove exact-duplicate transactions? A row is a duplicate when it matches another on (account, date, type, amount, symbol, quantity, price, note). The lowest-id of each group is kept.');">
     <button type="submit" class="btn-sm btn-link"
             title="Find and delete exact-duplicate transactions (e.g., from importing the same CSV twice).">
       ⚒ Remove duplicates

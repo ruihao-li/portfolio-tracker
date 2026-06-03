@@ -91,7 +91,7 @@ def import_snapshots(conn, text: str) -> tuple[int, list[str]]:
     return imported, errors
 
 
-def _tx_dedup_key(account_id, date_, type_, amount, instrument_id, quantity, note):
+def _tx_dedup_key(account_id, date_, type_, amount, instrument_id, quantity, price, note):
     """Stable key for detecting exact-duplicate transactions across imports."""
     return (
         account_id,
@@ -100,6 +100,7 @@ def _tx_dedup_key(account_id, date_, type_, amount, instrument_id, quantity, not
         round(float(amount), 4),
         instrument_id,
         round(float(quantity), 6) if quantity is not None else None,
+        round(float(price), 6) if price is not None else None,
         (note or "").strip(),
     )
 
@@ -119,9 +120,9 @@ def import_transactions(conn, text: str) -> tuple[int, list[str]]:
     # same-amount duplicates that were intentionally entered).
     existing_keys: set = set()
     for r in conn.execute(
-        "SELECT account_id, date, type, amount, instrument_id, quantity, note FROM transactions"
+        "SELECT account_id, date, type, amount, instrument_id, quantity, price, note FROM transactions"
     ).fetchall():
-        existing_keys.add(_tx_dedup_key(r[0], r[1], r[2], r[3], r[4], r[5], r[6]))
+        existing_keys.add(_tx_dedup_key(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]))
 
     imported, skipped_dup, errors = 0, 0, []
     for idx, row in enumerate(rows, start=2):
@@ -150,7 +151,7 @@ def import_transactions(conn, text: str) -> tuple[int, list[str]]:
             price = float(prc_s) if prc_s else None
             note = (row.get("note") or "").strip() or None
 
-            key = _tx_dedup_key(acct_id, date_, type_, amount, inst_id, quantity, note)
+            key = _tx_dedup_key(acct_id, date_, type_, amount, inst_id, quantity, price, note)
             if key in existing_keys:
                 skipped_dup += 1
                 continue
